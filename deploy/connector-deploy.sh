@@ -3,10 +3,10 @@
 # mail.rath.li.
 #
 # Installed as /usr/local/bin/bulwarkmail-connector-deploy and run as the
-# `ubuntu` user through a forced command on the deploy key in
-# ~ubuntu/.ssh/authorized_keys:
+# `bw-deploy` user through a forced command on the deploy key in
+# /home/bw-deploy/.ssh/authorized_keys:
 #
-#   command="/usr/local/bin/bulwarkmail-connector-deploy",restrict ssh-ed25519 AAAA... connector deploy
+#   command="/usr/local/bin/bulwarkmail-connector-deploy",restrict ssh-ed25519 AAAA... connector
 #
 # so the key can do nothing but this. Re-install it by hand when this file
 # changes. The requested action comes in SSH_ORIGINAL_COMMAND:
@@ -16,11 +16,11 @@
 #   rollback       switch back to the previous release
 #   status         print the current release and the last few
 #
-# Layout under /opt/bulwarkmail-connector (owned by ubuntu):
+# Layout under /opt/bulwarkmail-connector (owned by bw-deploy):
 #   releases/<time>-<sha>/  unpacked static exports, newest five kept
 #   current -> releases/…   what nginx serves as its root
 #
-# Unlike the website, this is a static export: there is no pm2 process and no
+# Unlike the website, this is a static export: there is no service and no
 # port. Switching a release is the symlink flip, and nginx picks it up on the
 # next request because its root resolves through `current` each time.
 set -euo pipefail
@@ -34,8 +34,8 @@ log() { echo "[connector-deploy] $*"; }
 # Checked through nginx, not off the disk: this is what a visitor gets, so it
 # also catches a broken vhost or a bad certificate.
 healthy() {
-  local i code
-  for i in $(seq 1 15); do
+  local code
+  for _ in $(seq 1 15); do
     code=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$HOST:443:127.0.0.1" \
       "https://$HOST/" || true)
     if [[ "$code" == "200" ]]; then
@@ -54,13 +54,13 @@ healthy() {
 # UTC build time, and nothing writes into them afterwards, but sorting by name
 # keeps this identical to the website's deploy script.
 releases_newest_first() {
-  ls -1d "$BASE"/releases/*/ 2>/dev/null | sed 's:/$::' | sort -r
+  find "$BASE/releases" -mindepth 1 -maxdepth 1 -type d | sort -r
 }
 
 prune_old_releases() {
   local cur old dir
   cur=$(current_release)
-  old=$(releases_newest_first | grep -vxF "$cur" | tail -n +"$KEEP_RELEASES")
+  old=$({ releases_newest_first | grep -vxF "$cur" || true; } | tail -n +"$KEEP_RELEASES")
   [[ -n "$old" ]] || return 0
   while IFS= read -r dir; do
     [[ -n "$dir" && "$dir" == "$BASE"/releases/* ]] || continue
@@ -103,7 +103,12 @@ case "$cmd" in
     rel="$BASE/releases/$(date -u +%Y%m%d%H%M%S)-${sha:0:12}"
     mkdir -p "$rel"
     log "unpacking into $rel"
-    tar -xz -C "$rel" --no-same-owner
+    timeout 600 tar -xz -C "$rel" --no-same-owner ||
+      { log "upload broke off"; rm -rf "$rel"; exit 4; }
+    [[ -z "$(find "$rel" -type l -print -quit)" ]] ||
+      { log "release contains symbolic link"; rm -rf "$rel"; exit 3; }
+    [[ -z "$(find "$rel" -name '.env*' -print -quit)" ]] ||
+      { log "release contains .env file"; rm -rf "$rel"; exit 3; }
     [[ -f "$rel/index.html" && -f "$rel/404.html" && -d "$rel/settings" ]] ||
       { log "not a release tarball"; rm -rf "$rel"; exit 3; }
     echo "$sha" > "$rel/REVISION"
@@ -117,7 +122,10 @@ case "$cmd" in
       if [[ -n "$previous" ]]; then
         switch_to "$previous"
         log "back on $(basename "$previous")"
+      else
+        rm -f "$BASE/current"
       fi
+      rm -rf -- "$rel" || true
       exit 4
     fi
 
@@ -129,7 +137,12 @@ case "$cmd" in
     prev=$(releases_newest_first | grep -vxF "$cur" | head -n 1 || true)
     [[ -n "$prev" ]] || { log "no earlier release to roll back to"; exit 5; }
     switch_to "$prev"
-    healthy && log "rolled back to $(basename "$prev")" || { log "rolled back, but the health check failed"; exit 4; }
+    if healthy; then
+      log "rolled back to $(basename "$prev")"
+    else
+      log "rolled back, but the health check failed"
+      exit 4
+    fi
     ;;
 
   status)

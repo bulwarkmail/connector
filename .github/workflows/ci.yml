@@ -24,9 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -54,8 +54,8 @@ jobs:
       - name: Check that the export serves
         run: |
           set -euo pipefail
-          npx --yes serve out -l 3100 > "$RUNNER_TEMP/serve.log" 2>&1 &
-          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:3100/ && break; sleep 1; done
+          npx --yes serve@14.2.8 out -l 3100 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:3100/ && break; sleep 1; done
           for path in / /add /instances /create-link /settings /admin_extension; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3100${path}")
             echo "$path $code"

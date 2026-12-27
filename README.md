@@ -92,11 +92,15 @@ The build is a plain directory of files. There is no server to run.
 
 ## Deployment
 
-Every push to `main` goes live via `.github/workflows/deploy.yml`. The runner
-lints, tests, builds, runs the privacy check, serves the bundle and checks the
-real pages. It then sends the bundle over SSH to `deploy/connector-deploy.sh`
-on the server, which unpacks it next to the previous releases, switches a
-symlink, health-checks through nginx and rolls back on failure.
+Every push to `main` goes live via `.github/workflows/deploy.yml` in two jobs.
+The build job lints, tests, builds, runs the privacy check, serves the bundle
+and checks the real pages without access to the deploy key. The deploy job
+downloads that verified artifact and streams it over SSH as `bw-deploy`
+(using the `production` environment secret `DEPLOY_SSH_KEY`) to
+`/usr/local/bin/bulwarkmail-connector-deploy` (`deploy/connector-deploy.sh`),
+which rejects symbolic links and `.env` files, unpacks the release next to the
+previous ones, switches a symlink, health-checks through nginx and rolls back
+on failure.
 
 "Run workflow" in the Actions tab redeploys `main` or rolls back.
 `deploy/nginx.conf.example` is the vhost.

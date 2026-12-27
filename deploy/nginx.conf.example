@@ -64,6 +64,7 @@ server {
     ssl_prefer_server_ciphers on;
 
     root /opt/bulwarkmail-connector/current;
+    disable_symlinks on from=$document_root;
     index index.html;
 
     access_log off;

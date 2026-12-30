@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { buildInstanceUrl, validateParams, type Target } from "@/lib/registry";
-import { supportsTarget } from "@/lib/probe";
-import { resolveInstance, setDefaultInstance, type Instance, type Store } from "@/lib/instances";
+import { type Target } from "@/lib/registry";
+import { computeRedirectStep, type RedirectStep } from "@/lib/redirect-step";
+import { setDefaultInstance, type Instance, type Store } from "@/lib/instances";
 import { SiteShell } from "./site-shell";
 import { useInstanceStore } from "./use-instance-store";
 import { useLocationSearch } from "./use-location-search";
@@ -14,40 +14,29 @@ import { ArrowRight } from "./icons";
 /** Long enough to read the destination, short enough not to feel like a wait. */
 const INTERSTITIAL_MS = 900;
 
-type Step =
-  | { kind: "loading" }
-  | { kind: "bad-params"; param: string; reason: string }
-  | { kind: "no-instances" }
-  | { kind: "choose" }
-  | { kind: "too-old"; instance: Instance }
-  | { kind: "opening"; instance: Instance; url: string };
-
 export function RedirectClient({ target }: { target: Target }) {
   const { store, ready, update } = useInstanceStore();
   // The parameters never travel to this origin: they are read out of the
   // address bar in the browser, after the static page has already loaded.
   const search = useLocationSearch();
   const [chosen, setChosen] = useState<Instance | null>(null);
+  const [pickingAnother, setPickingAnother] = useState(false);
   const [remember, setRemember] = useState(false);
   const [overrideAge, setOverrideAge] = useState(false);
 
-  const validation = useMemo(() => validateParams(target, search), [search, target]);
-  const instance = chosen ?? (ready ? resolveInstance(store) : null);
-
-  const step: Step = useMemo(() => {
-    if (!ready) return { kind: "loading" };
-    if (!validation.ok) return { kind: "bad-params", param: validation.param, reason: validation.reason };
-    if (store.instances.length === 0) return { kind: "no-instances" };
-    if (!instance) return { kind: "choose" };
-    if (!overrideAge && supportsTarget(instance.targets, target.name) === "no") {
-      return { kind: "too-old", instance };
-    }
-    return {
-      kind: "opening",
-      instance,
-      url: buildInstanceUrl(instance.origin, instance.basePath, target.name, validation.params),
-    };
-  }, [ready, validation, store.instances.length, instance, overrideAge, target]);
+  const step: RedirectStep = useMemo(
+    () =>
+      computeRedirectStep({
+        ready,
+        store,
+        target,
+        search,
+        chosen,
+        pickingAnother,
+        overrideAge,
+      }),
+    [ready, store, target, search, chosen, pickingAnother, overrideAge],
+  );
 
   // The only navigation this site performs.
   useEffect(() => {
@@ -58,9 +47,18 @@ export function RedirectClient({ target }: { target: Target }) {
   }, [step]);
 
   const pick = (picked: Instance, nextStore?: Store) => {
-    if (remember) update(setDefaultInstance(nextStore ?? store, picked.id));
+    if (remember) update((current) => setDefaultInstance(nextStore ?? current, picked.id));
     else if (nextStore) update(nextStore);
+    setOverrideAge(false);
+    setPickingAnother(false);
     setChosen(picked);
+  };
+
+  const openPicker = (clearDefault: boolean) => {
+    setChosen(null);
+    setOverrideAge(false);
+    setPickingAnother(true);
+    if (clearDefault) update((current) => setDefaultInstance(current, null));
   };
 
   switch (step.kind) {
@@ -193,7 +191,7 @@ export function RedirectClient({ target }: { target: Target }) {
               Open Bulwark instead
             </a>
             {store.instances.length > 1 ? (
-              <button type="button" className="bw-btn bw-btn-ghost" onClick={() => setChosen(null)}>
+              <button type="button" className="bw-btn bw-btn-ghost" onClick={() => openPicker(false)}>
                 Use another server
               </button>
             ) : null}
@@ -221,10 +219,7 @@ export function RedirectClient({ target }: { target: Target }) {
                     <button
                       type="button"
                       className="bw-tlink"
-                      onClick={() => {
-                        setChosen(null);
-                        update(setDefaultInstance(store, null));
-                      }}
+                      onClick={() => openPicker(true)}
                     >
                       Not this server?
                     </button>

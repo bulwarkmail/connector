@@ -12,7 +12,7 @@
  * each time.
  */
 
-import type { NormalisedInstance } from "./instance-url";
+import { normaliseInstanceUrl, type NormalisedInstance } from "./instance-url";
 
 export const STORAGE_KEY = "bulwark.connector.instances";
 const SCHEMA_VERSION = 1;
@@ -72,10 +72,14 @@ export function parseStore(raw: string | null): Store {
     if (!isRecord(entry)) continue;
     const { id, origin, label } = entry;
     if (typeof id !== "string" || typeof origin !== "string" || !id || !origin) continue;
+    const rawBasePath = typeof entry.basePath === "string" ? entry.basePath : "";
+    if (rawBasePath && (rawBasePath.split("/").some((s) => s === "." || s === "..") || !/^(\/[A-Za-z0-9._~-]+)+\/?$/.test(rawBasePath))) continue;
+    const normalised = normaliseInstanceUrl(`${origin}${rawBasePath}`);
+    if (!normalised.ok || normalised.value.origin !== origin) continue;
     instances.push({
       id,
-      origin,
-      basePath: typeof entry.basePath === "string" ? entry.basePath : "",
+      origin: normalised.value.origin,
+      basePath: normalised.value.basePath,
       label: typeof label === "string" && label ? label : origin,
       appName: typeof entry.appName === "string" ? entry.appName : null,
       version: typeof entry.version === "string" ? entry.version : null,

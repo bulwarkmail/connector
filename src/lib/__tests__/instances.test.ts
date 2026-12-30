@@ -42,6 +42,23 @@ describe("parseStore", () => {
     expect(parseStore(raw).instances).toHaveLength(0);
   });
 
+  it("drops entries whose stored origin or basePath is invalid", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      defaultId: "bad1",
+      instances: [
+        { id: "bad1", origin: "http://public.example.org", basePath: "" },
+        { id: "bad2", origin: "not-a-url", basePath: "" },
+        { id: "bad3", origin: "https://mail.example.org", basePath: "/../escape" },
+        { id: "ok", origin: "https://mail.example.org", basePath: "/webmail/" },
+      ],
+    });
+    const store = parseStore(raw);
+    expect(store.instances.map((i) => i.id)).toEqual(["ok"]);
+    expect(store.instances[0].basePath).toBe("/webmail");
+    expect(store.defaultId).toBeNull();
+  });
+
   it("fills in what an older entry did not have", () => {
     const raw = JSON.stringify({
       version: 1,

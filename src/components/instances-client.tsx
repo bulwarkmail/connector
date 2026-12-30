@@ -2,35 +2,37 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { probeInstance } from "@/lib/probe";
+import { probeInstance, probePatch } from "@/lib/probe";
 import { removeInstance, setDefaultInstance, updateInstance, type Instance } from "@/lib/instances";
 import { SiteShell } from "./site-shell";
 import { useInstanceStore } from "./use-instance-store";
+import { Alert } from "./icons";
 
 export function InstancesClient() {
   const { store, ready, update, clear } = useInstanceStore();
   const [checking, setChecking] = useState<string | null>(null);
+  const [recheckErrors, setRecheckErrors] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState("");
 
   const recheck = async (instance: Instance) => {
     setChecking(instance.id);
+    setRecheckErrors((prev) => {
+      if (!(instance.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[instance.id];
+      return next;
+    });
     const probe = await probeInstance({
       origin: instance.origin,
       basePath: instance.basePath,
       display: instance.origin,
     });
-    update((current) =>
-      updateInstance(current, instance.id, probe.ok
-        ? {
-            appName: probe.capabilities.appName,
-            version: probe.capabilities.version,
-            targets: probe.capabilities.targets,
-            verifiedAt: new Date().toISOString(),
-          }
-        : { verifiedAt: null }),
-    );
-    setChecking(null);
+    update((current) => updateInstance(current, instance.id, probePatch(probe)));
+    if (!probe.ok) {
+      setRecheckErrors((prev) => ({ ...prev, [instance.id]: probe.error }));
+    }
+    setChecking((cur) => (cur === instance.id ? null : cur));
   };
 
   const rename = (instance: Instance) => {
@@ -128,6 +130,12 @@ export function InstancesClient() {
                         {instance.basePath}
                       </code>
                     </p>
+                    {recheckErrors[instance.id] ? (
+                      <p className="bw-help bw-help-error mt-2" role="alert">
+                        <Alert size={16} />
+                        {recheckErrors[instance.id]}
+                      </p>
+                    ) : null}
                     <div className="bw-btns mt-4">
                       <a
                         className="bw-btn bw-btn-ghost bw-btn-sm"
@@ -158,7 +166,7 @@ export function InstancesClient() {
                         <button
                           type="button"
                           className="bw-btn bw-btn-ghost bw-btn-sm"
-                          onClick={() => update(setDefaultInstance(store, instance.id))}
+                          onClick={() => update((current) => setDefaultInstance(current, instance.id))}
                         >
                           Make default
                         </button>
@@ -166,7 +174,7 @@ export function InstancesClient() {
                       <button
                         type="button"
                         className="bw-btn bw-btn-ghost bw-btn-sm"
-                        onClick={() => update(removeInstance(store, instance.id))}
+                        onClick={() => update((current) => removeInstance(current, instance.id))}
                       >
                         Remove
                       </button>
@@ -184,7 +192,10 @@ export function InstancesClient() {
           <input
             type="checkbox"
             checked={store.rememberChoice}
-            onChange={(event) => update({ ...store, rememberChoice: event.target.checked })}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              update((current) => ({ ...current, rememberChoice: checked }));
+            }}
           />
           <span>Always open links on the default server without asking</span>
         </label>

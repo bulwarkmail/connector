@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { normaliseInstanceUrl, type NormalisedInstance } from "@/lib/instance-url";
 import { probeInstance } from "@/lib/probe";
 import { addInstance, type Instance, type Store } from "@/lib/instances";
@@ -8,7 +8,7 @@ import { Alert } from "./icons";
 
 interface InstanceFormProps {
   store: Store;
-  onStoreChange: (store: Store) => void;
+  onStoreChange: (store: Store | ((current: Store) => Store)) => void;
   /** Called once an instance has been saved. */
   onAdded: (instance: Instance) => void;
   /**
@@ -29,7 +29,6 @@ type Phase =
   | { kind: "unreachable"; instance: NormalisedInstance; message: string };
 
 export function InstanceForm({
-  store,
   onStoreChange,
   onAdded,
   initialUrl,
@@ -40,17 +39,24 @@ export function InstanceForm({
   const [error, setError] = useState<string | null>(null);
   const [acceptInsecure, setAcceptInsecure] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const parsed = normaliseInstanceUrl(value);
   const insecure = parsed.ok && parsed.insecure;
 
   const save = (instance: NormalisedInstance, options: Parameters<typeof addInstance>[2]) => {
-    const { store: next, instance: saved } = addInstance(store, instance, {
-      ...options,
-      label: label.trim() || options?.label,
+    let saved: Instance | null = null;
+    onStoreChange((current) => {
+      const res = addInstance(current, instance, {
+        ...options,
+        label: label.trim() || options?.label,
+      });
+      saved = res.instance;
+      return res.store;
     });
-    onStoreChange(next);
-    onAdded(saved);
+    if (saved) onAdded(saved);
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -67,8 +73,13 @@ export function InstanceForm({
       return;
     }
 
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+
     setPhase({ kind: "checking", instance: result.value });
-    const probe = await probeInstance(result.value);
+    const probe = await probeInstance(result.value, { signal: ac.signal });
+    if (ac.signal.aborted) return;
 
     if (probe.ok) {
       save(result.value, {

@@ -38,19 +38,33 @@ function readCapabilities(body: unknown): Capabilities | null {
   if (typeof body !== "object" || body === null) return null;
   const record = body as Record<string, unknown>;
   if (record.product !== "bulwark-webmail") return null;
+  const appName = typeof record.appName === "string" ? record.appName.trim() || null : null;
+  const version = typeof record.version === "string" ? record.version.trim() || null : null;
   return {
-    appName: typeof record.appName === "string" ? record.appName : null,
-    version: typeof record.version === "string" ? record.version : null,
+    appName,
+    version,
     targets: Array.isArray(record.targets)
       ? record.targets.filter((t): t is string => typeof t === "string")
       : null,
   };
 }
 
-export async function probeInstance(instance: NormalisedInstance): Promise<ProbeResult> {
+export async function probeInstance(
+  instance: NormalisedInstance,
+  options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
+): Promise<ProbeResult> {
   let reachedSomething = false;
+  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
 
   for (const url of probeUrls(instance)) {
+    if (options.signal?.aborted) {
+      return { ok: false, error: "Check cancelled." };
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    const onAbort = () => ac.abort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
     let response: Response;
     try {
       response = await fetch(url, {
@@ -60,23 +74,35 @@ export async function probeInstance(instance: NormalisedInstance): Promise<Probe
         redirect: "follow",
         cache: "no-store",
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: ac.signal,
       });
     } catch {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      if (options.signal?.aborted) return { ok: false, error: "Check cancelled." };
       // Unreachable, blocked by CORS, wrong certificate, or timed out. The
       // browser does not tell us which, and we should not guess out loud.
       continue;
     }
 
     reachedSomething = true;
-    if (!response.ok) continue;
+    if (!response.ok) {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      continue;
+    }
 
     let body: unknown;
     try {
       body = await response.json();
     } catch {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      if (options.signal?.aborted) return { ok: false, error: "Check cancelled." };
       continue;
     }
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
 
     const capabilities = readCapabilities(body);
     if (capabilities) return { ok: true, capabilities };
@@ -87,6 +113,26 @@ export async function probeInstance(instance: NormalisedInstance): Promise<Probe
     error: reachedSomething
       ? "Something answered at that address, but it does not look like Bulwark. Check the address, or add it anyway."
       : "Could not reach that address. If your Bulwark is only reachable from another network, add it anyway.",
+  };
+}
+
+/** Patch to apply to a stored instance after re-probing it. */
+export function probePatch(probe: ProbeResult, verifiedAt = new Date().toISOString()) {
+  if (probe.ok) {
+    return {
+      appName: probe.capabilities.appName,
+      version: probe.capabilities.version,
+      targets: probe.capabilities.targets,
+      verifiedAt,
+    };
+  }
+  // Clear stale capabilities along with verifiedAt so an unreachable or moved
+  // instance does not keep blocking links with outdated target data.
+  return {
+    appName: null,
+    version: null,
+    targets: null,
+    verifiedAt: null,
   };
 }
 
